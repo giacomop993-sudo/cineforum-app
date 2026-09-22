@@ -262,8 +262,20 @@ export default function Dashboard() {
   const deleteMovie = async () => {
     if (!selectedMovie) return;
     if(!confirm("Vuoi eliminare questo film?")) return;
-    await supabase.from('movies').delete().eq('id', selectedMovie.id);
-    fetchData(); closeModal();
+    
+    // Prima eliminiamo i voti collegati a quel film (per evitare il blocco)
+    await supabase.from('votes').delete().eq('movie_id', selectedMovie.id);
+    
+    // Poi eliminiamo il film
+    const { error } = await supabase.from('movies').delete().eq('id', selectedMovie.id);
+    
+    if (error) {
+      alert("ERRORE DURANTE L'ELIMINAZIONE: " + error.message);
+      return;
+    }
+
+    fetchData(); 
+    closeModal();
   };
 
  const saveVotes = async () => {
