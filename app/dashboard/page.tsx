@@ -233,12 +233,20 @@ export default function Dashboard() {
 
   const addToWishlist = async () => {
     if (!selectedMovie) return;
-    await supabase.from('movies').insert([{
+    
+    const { error } = await supabase.from('movies').insert([{
       tmdb_id: selectedMovie.id, title: selectedMovie.title,
       poster_url: selectedMovie.poster_path ? `https://image.tmdb.org/t/p/w500${selectedMovie.poster_path}` : null,
       release_year: selectedMovie.release_date ? selectedMovie.release_date.split('-')[0] : 'N/D',
       status: 'wishlist', added_by: user.id
     }]);
+
+    // SE C'È UN ERRORE, FERMA TUTTO E MOSTRALO
+    if (error) {
+      alert("ERRORE DATABASE: " + error.message);
+      return;
+    }
+
     setMovies([]); setSearchQuery(''); fetchData(); closeModal();
   };
 
@@ -258,12 +266,28 @@ export default function Dashboard() {
     fetchData(); closeModal();
   };
 
-  const saveVotes = async () => {
+ const saveVotes = async () => {
     if (!selectedMovie) return;
     const votePayload = { movie_id: selectedMovie.id, user_id: user.id, originalita, regia, fotografia, sceneggiatura };
-    if (existingVoteId) { await supabase.from('votes').update(votePayload).eq('id', existingVoteId); } 
-    else { await supabase.from('votes').insert([votePayload]); }
-    alert('⭐ Voti salvati!'); fetchData();
+    
+    let dbError;
+    if (existingVoteId) { 
+      const { error } = await supabase.from('votes').update(votePayload).eq('id', existingVoteId); 
+      dbError = error;
+    } 
+    else { 
+      const { error } = await supabase.from('votes').insert([votePayload]); 
+      dbError = error;
+    }
+
+    // SE C'È UN ERRORE, FERMA TUTTO E MOSTRALO
+    if (dbError) {
+      alert("ERRORE DATABASE: " + dbError.message);
+      return; 
+    }
+
+    alert('⭐ Voti salvati!!!'); 
+    fetchData();
   };
 
   // CALCOLI ANALYTICS (Media basata su 4 parametri: originalita, regia, fotografia, sceneggiatura)
