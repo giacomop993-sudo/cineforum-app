@@ -64,8 +64,8 @@ END:VCALENDAR`;
       </div>
     `;
 
-    const data = await resend.emails.send({
-      from: 'Cineforum <onboarding@resend.dev>',
+    const { data, error } = await resend.emails.send({
+      from: 'Cineforum <inviti@cineforum.tuodominio.it>', // <-- sostituisci con il tuo dominio verificato
       to: userEmails,
       subject: `🎬 Cineforum: ${movieTitle}`,
       html: emailHtml,
@@ -77,8 +77,9 @@ END:VCALENDAR`;
       ],
     });
 
+    if (error) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+    }
+
     return NextResponse.json({ success: true, data });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
-  }
 }
