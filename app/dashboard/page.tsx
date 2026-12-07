@@ -45,6 +45,10 @@ export default function Dashboard() {
   const [aiComment, setAiComment] = useState<string>('');
   const [aiLoading, setAiLoading] = useState(false);
 
+  // Stati Destinatari Email
+  const [allProfiles, setAllProfiles] = useState<any[]>([]);
+  const [selectedEmails, setSelectedEmails] = useState<string[]>([]);
+
   const pieColors = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
 
   useEffect(() => {
@@ -83,6 +87,13 @@ export default function Dashboard() {
       if (currentUserId) {
         setMyVotes(pVotes.filter(v => v.user_id === currentUserId).map(v => v.movie_id));
       }
+    }
+
+    // Punto 2: Carica tutti i profili iscritti per la selezione email
+    const { data: profilesList } = await supabase.from('profiles').select('*');
+    if (profilesList) {
+      setAllProfiles(profilesList);
+      setSelectedEmails(prev => prev.length > 0 ? prev : profilesList.map(p => p.email).filter(Boolean));
     }
   };
 
@@ -241,7 +252,6 @@ export default function Dashboard() {
       status: 'wishlist', added_by: user.id
     }]);
 
-    // SE C'È UN ERRORE, FERMA TUTTO E MOSTRALO
     if (error) {
       alert("ERRORE DATABASE: " + error.message);
       return;
@@ -263,10 +273,9 @@ export default function Dashboard() {
     if (!selectedMovie) return;
     if(!confirm("Vuoi eliminare questo film?")) return;
     
-    // Prima eliminiamo i voti collegati a quel film (per evitare il blocco)
     await supabase.from('votes').delete().eq('movie_id', selectedMovie.id);
+    await supabase.from('events').delete().eq('movie_id', selectedMovie.id);
     
-    // Poi eliminiamo il film
     const { error } = await supabase.from('movies').delete().eq('id', selectedMovie.id);
     
     if (error) {
@@ -278,7 +287,7 @@ export default function Dashboard() {
     closeModal();
   };
 
- const saveVotes = async () => {
+  const saveVotes = async () => {
     if (!selectedMovie) return;
     const votePayload = { movie_id: selectedMovie.id, user_id: user.id, originalita, regia, fotografia, sceneggiatura };
     
@@ -292,7 +301,6 @@ export default function Dashboard() {
       dbError = error;
     }
 
-    // SE C'È UN ERRORE, FERMA TUTTO E MOSTRALO
     if (dbError) {
       alert("ERRORE DATABASE: " + dbError.message);
       return; 
@@ -364,6 +372,12 @@ export default function Dashboard() {
   const createEventAndNotify = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!eventMovieId || !eventDate) return alert('Seleziona un film e una data.');
+    
+    // Punto 3: Verifica che sia stato selezionato almeno un destinatario
+    if (selectedEmails.length === 0) {
+      return alert('Seleziona almeno un iscritto a cui inviare l\'email.');
+    }
+
     setEventLoading(true);
     try {
       const movieToPlay = wishlistMovies.find(m => m.id === eventMovieId);
@@ -377,8 +391,8 @@ export default function Dashboard() {
       const genres = tmdbData.genres?.map((g: any) => g.name).join(', ') || 'N/D';
       
       await supabase.from('events').insert([{ movie_id: eventMovieId, scheduled_for: eventDate, created_by: user.id }]);
-      const { data: profilesData } = await supabase.from('profiles').select('email');
-      const userEmails = profilesData ? profilesData.map(p => p.email) : [user.email];
+      
+      const userEmails = selectedEmails;
 
       const res = await fetch('/api/send-event', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -388,7 +402,7 @@ export default function Dashboard() {
       const result = await res.json();
       if (!result.success) throw new Error(result.error);
 
-      alert(`🎉 Serata pianificata!`);
+      alert(`🎉 Serata pianificata e invito inviato a ${userEmails.length} iscritti!`);
       setEventMovieId(''); setEventDate(''); fetchData();
     } catch (err: any) { alert('Errore: ' + err.message); } finally { setEventLoading(false); }
   };
@@ -452,6 +466,47 @@ export default function Dashboard() {
                         {wishlistMovies.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
                       </select>
                       <input type="datetime-local" value={eventDate} onChange={(e) => setEventDate(e.target.value)} className="w-full px-3 py-2 bg-gray-700 rounded-lg text-sm outline-none text-white" />
+
+                      {/* Punto 4: Selezione destinatari email */}
+                      <div className="bg-gray-900/60 p-3 rounded-lg border border-gray-700 space-y-2">
+                        <div className="flex justify-between items-center">
+                          <span className="text-xs font-semibold text-gray-300">Invia invito email a:</span>
+                          <button 
+                            type="button" 
+                            onClick={() => {
+                              const validEmails = allProfiles.map(p => p.email).filter(Boolean);
+                              setSelectedEmails(selectedEmails.length === validEmails.length ? [] : validEmails);
+                            }}
+                            className="text-[10px] text-blue-400 hover:underline"
+                          >
+                            {selectedEmails.length === allProfiles.filter(p => p.email).length ? 'Deseleziona tutti' : 'Seleziona tutti'}
+                          </button>
+                        </div>
+                        {allProfiles.length === 0 ? (
+                          <p className="text-xs text-red-400">Nessun profilo trovato nella tabella profiles.</p>
+                        ) : (
+                          <div className="max-h-32 overflow-y-auto space-y-1.5 pr-1">
+                            {allProfiles.map((prof) => (
+                              <label key={prof.id} className="flex items-center gap-2 text-xs text-gray-200 cursor-pointer hover:text-white">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedEmails.includes(prof.email)}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedEmails([...selectedEmails, prof.email]);
+                                    } else {
+                                      setSelectedEmails(selectedEmails.filter(em => em !== prof.email));
+                                    }
+                                  }}
+                                  className="accent-blue-500 rounded"
+                                />
+                                <span className="truncate">{prof.email}</span>
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
                       <button type="submit" disabled={eventLoading} className="w-full bg-blue-600 hover:bg-blue-700 py-2 rounded-lg text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
                         <Send size={16}/> {eventLoading ? 'Invio...' : 'Fissa e Invia Inviti (.ics)'}
                       </button>
@@ -583,267 +638,3 @@ export default function Dashboard() {
 
               {pollStatus?.is_open ? (
                 <div className="bg-gray-900/50 p-4 rounded-lg border border-pink-500/30">
-                  <div className="flex justify-between items-center mb-4">
-                    <p className="text-sm text-gray-300">Vota i film che vorresti vedere (Max 3 preferenze).</p>
-                    <span className="bg-pink-900/40 text-pink-300 text-xs font-bold px-3 py-1 rounded-full border border-pink-500/50">
-                      Voti a disposizione: {3 - myVotes.length}
-                    </span>
-                  </div>
-                  
-                  {wishlistMovies.length === 0 ? (
-                    <p className="text-xs text-gray-500 italic">Nessun film in wishlist.</p>
-                  ) : (
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 max-h-64 overflow-y-auto pr-2">
-                      {wishlistMovies.map(movie => {
-                        const isVoted = myVotes.includes(movie.id);
-                        const movieVoteCount = pollVotes.filter(v => v.movie_id === movie.id).length;
-                        return (
-                          <div key={movie.id} onClick={() => toggleVote(movie.id)} className={`relative rounded-lg overflow-hidden cursor-pointer transition shadow-md border-2 ${isVoted ? 'border-pink-500' : 'border-transparent hover:border-gray-500'}`}>
-                            <img src={movie.poster_url} className="w-full aspect-[2/3] object-cover opacity-80 hover:opacity-100" />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/90 to-transparent flex flex-col justify-end p-2">
-                              <p className="text-[10px] font-bold text-white truncate mb-1">{movie.title}</p>
-                              <div className="flex justify-between items-center">
-                                <span className="text-[10px] bg-black/60 px-1.5 rounded text-gray-300">{movieVoteCount} Voti</span>
-                                {isVoted ? (
-                                  <span className="text-[10px] bg-pink-600 text-white px-2 py-0.5 rounded font-bold">Votato</span>
-                                ) : (
-                                  <span className="text-[10px] bg-gray-600 text-white px-2 py-0.5 rounded">Vota</span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="bg-gray-900/30 p-4 rounded-lg border border-gray-700 text-center">
-                  {pollStatus?.winning_movie_id ? (
-                    (() => {
-                      const winner = wishlistMovies.find(m => m.id === pollStatus.winning_movie_id) || historyMovies.find(m => m.id === pollStatus.winning_movie_id);
-                      if (winner) {
-                        return (
-                          <div className="flex flex-col items-center gap-3">
-                            <span className="text-xs text-gray-400 uppercase tracking-widest font-bold">Il film estratto è:</span>
-                            <div className="flex items-center gap-4 bg-gray-800 p-3 rounded-lg border border-pink-500/50 shadow-lg text-left max-w-md w-full">
-                              <img src={winner.poster_url} className="w-16 h-24 object-cover rounded shadow" />
-                              <div>
-                                <h4 className="text-lg font-bold text-white">{winner.title}</h4>
-                                <p className="text-xs text-gray-400 mt-1">Il sistema ha chiuso le votazioni e decretato questo film come vincitore per la prossima proiezione.</p>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      }
-                      return <p className="text-sm text-gray-400">Vincitore non trovato nel database.</p>;
-                    })()
-                  ) : (
-                    <p className="text-sm text-gray-400">Le votazioni sono attualmente chiuse.</p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <Sparkles className="absolute -bottom-10 -right-10 text-purple-500/5" size={200} />
-          </div>
-        </div>
-        
-        {/* RICERCA */}
-        <div className="bg-gray-800 p-6 rounded-xl border border-gray-700 shadow-lg">
-          <div className="flex items-center gap-2 mb-4 font-semibold text-lg">
-            <Search size={20} className="text-green-400" />
-            <h2>Cerca un film</h2>
-          </div>
-         <form onSubmit={searchTMDB} className="flex flex-col sm:flex-row gap-4">
-            <input 
-              type="text" 
-              value={searchQuery} 
-              onChange={(e) => setSearchQuery(e.target.value)} 
-              placeholder="Digita il titolo..." 
-              className="w-full sm:flex-1 px-4 py-3 bg-gray-700 rounded-lg text-white outline-none" 
-            />
-            <button 
-              type="submit" 
-              disabled={loading} 
-              className="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 px-8 py-3 rounded-lg font-bold text-white"
-            >
-              Cerca
-            </button>
-          </form>
-          {movies.length > 0 && (
-            <div className="mt-8 grid grid-cols-2 md:grid-cols-5 gap-4">
-              {movies.map((movie) => (
-                <div key={movie.id} onClick={() => openModal(movie, 'search')} className="bg-gray-700/50 rounded-lg cursor-pointer hover:ring-2 ring-blue-500 transition overflow-hidden">
-                  {movie.poster_path ? <img src={`https://image.tmdb.org/t/p/w500${movie.poster_path}`} className="w-full aspect-[2/3] object-cover" /> : <div className="w-full aspect-[2/3] bg-gray-700"></div>}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* WISHLIST */}
-        <div className="bg-gray-800/60 p-6 rounded-xl border border-gray-700 shadow-lg">
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-xl font-bold flex items-center gap-2"><Film className="text-blue-400" /> La Nostra Wishlist</h2>
-            <span className="bg-blue-600 text-xs font-bold px-3 py-1 rounded-full">{wishlistMovies.length} film</span>
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6">
-            {wishlistMovies.map((movie) => (
-              <div key={movie.id} onClick={() => openModal(movie, 'wishlist')} className="bg-gray-800 rounded-lg overflow-hidden cursor-pointer hover:ring-4 ring-blue-500 transition shadow-lg">
-                <img src={movie.poster_url} className="w-full aspect-[2/3] object-cover" />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* STORICO */}
-        <div className="bg-gray-800/40 p-6 rounded-xl border border-dashed border-gray-600 shadow-inner">
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-xl font-bold flex items-center gap-2 text-gray-300"><History className="text-gray-400" /> Storico Visioni</h2>
-            <span className="bg-gray-700 text-xs font-bold px-3 py-1 rounded-full">{historyMovies.length} film</span>
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6">
-            {historyMovies.map((movie) => (
-              <div key={movie.id} onClick={() => openModal(movie, 'history')} className="bg-gray-900 rounded-lg overflow-hidden cursor-pointer hover:ring-4 ring-gray-500 transition shadow-lg opacity-80 hover:opacity-100 grayscale hover:grayscale-0">
-                <img src={movie.poster_url} className="w-full aspect-[2/3] object-cover" />
-              </div>
-            ))}
-          </div>
-        </div>
-
-      </div>
-
-      {/* MODALE FILM */}
-      {selectedMovie && (
-        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-gray-800 w-full max-w-4xl rounded-xl shadow-2xl border border-gray-600 flex flex-col max-h-[90vh] animate-scale-up">
-            <div className="flex justify-between items-center p-4 border-b border-gray-700 bg-gray-900 shrink-0">
-              <h2 className="text-xl font-bold truncate pr-4">{selectedMovie.title}</h2>
-              <button onClick={closeModal} className="text-gray-400 hover:text-white transition"><X size={24} /></button>
-            </div>
-            <div className="p-6 overflow-y-auto flex-1 flex flex-col lg:flex-row gap-6">
-              <div className="w-full lg:w-1/2 flex flex-col gap-4">
-                <img src={popupPosterUrl} className="w-full h-64 object-cover rounded-lg shadow-lg" />
-                {!movieDetails ? <div className="text-center py-4 text-gray-400 animate-pulse">Caricamento...</div> : (
-                  <div className="space-y-2 text-gray-300 text-sm">
-                    <p><strong className="text-white">Regista:</strong> {movieDetails.credits?.crew?.find((c: any) => c.job === 'Director')?.name || 'Sconosciuto'}</p>
-                    <p><strong className="text-white">Durata:</strong> {movieDetails.runtime} min</p>
-                    <p><strong className="text-white">Genere:</strong> {movieDetails.genres?.map((g: any) => g.name).join(', ')}</p>
-                    <p className="text-xs leading-relaxed max-h-32 overflow-y-auto">{movieDetails.overview}</p>
-                  </div>
-                )}
-              </div>
-              {(modalOrigin === 'wishlist' || modalOrigin === 'history') && (
-                <div className="w-full lg:w-1/2 bg-gray-900/60 p-5 rounded-xl border border-gray-700 flex flex-col justify-between">
-                  <div>
-                    <h3 className="text-base font-bold text-blue-400 mb-4 flex items-center gap-2"><Star size={18} /> Il tuo giudizio (1 - 10)</h3>
-                    <div className="space-y-4">
-                      {['originalita', 'regia', 'fotografia', 'sceneggiatura'].map(crit => {
-                        const val = crit === 'originalita' ? originalita : crit === 'regia' ? regia : crit === 'fotografia' ? fotografia : sceneggiatura;
-                        const setVal = crit === 'originalita' ? setOriginalita : crit === 'regia' ? setRegia : crit === 'fotografia' ? setFotografia : setSceneggiatura;
-                        return (
-                          <div key={crit}>
-                            <div className="flex justify-between text-xs font-semibold mb-1 capitalize"><span>{crit}</span><span className="text-blue-400">{val}</span></div>
-                            <input type="range" min="1" max="10" step="0.5" value={val} onChange={(e) => setVal(Number(e.target.value))} className="w-full accent-blue-500" />
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                  <div className="mt-6 pt-4 border-t border-gray-700 flex justify-between items-center bg-gray-800/80 p-3 rounded-lg">
-                    <span className="text-sm font-bold text-gray-300">Tuo Voto Medio:</span>
-                    <span className="text-xl font-extrabold text-green-400">{userFinalAverage}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-            <div className="p-4 bg-gray-900 border-t border-gray-700 flex flex-wrap justify-center gap-3 shrink-0">
-              {modalOrigin === 'search' && (
-                <>
-                  <button onClick={addToWishlist} className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded-lg transition shadow-md">+ Aggiungi a Wishlist</button>
-                  <button onClick={async () => {
-                    if (!selectedMovie || !movieDetails) return;
-                    const runtime = movieDetails.runtime || 0;
-                    const genres = movieDetails.genres ? movieDetails.genres.map((g: any) => g.name).join(', ') : 'Sconosciuto';
-                    const director = movieDetails.credits?.crew?.find((c: any) => c.job === 'Director')?.name || 'Sconosciuto';
-                    await supabase.from('movies').insert([{
-                      tmdb_id: selectedMovie.id, title: selectedMovie.title,
-                      poster_url: selectedMovie.poster_path ? `https://image.tmdb.org/t/p/w500${selectedMovie.poster_path}` : null,
-                      release_year: selectedMovie.release_date ? selectedMovie.release_date.split('-')[0] : 'N/D',
-                      status: 'history', runtime, genres, director, added_by: user.id
-                    }]);
-                    setMovies([]); setSearchQuery(''); fetchData(); closeModal();
-                  }} className="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-6 rounded-lg transition shadow-md flex items-center gap-2"><CheckCircle size={18}/> Aggiungi ai Già Visti</button>
-                </>
-              )}
-              {modalOrigin === 'wishlist' && (
-                <>
-                  <button onClick={saveVotes} className="bg-gray-700 hover:bg-gray-600 border border-gray-500 text-white font-bold py-2 px-4 rounded-lg transition shadow-md">Salva Voti</button>
-                  <button onClick={markAsWatched} className="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-6 rounded-lg transition shadow-md flex items-center gap-2"><CheckCircle size={18}/> Segna come Visto</button>
-                  <button onClick={deleteMovie} className="bg-red-600/80 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg transition shadow-md">Rimuovi</button>
-                </>
-              )}
-              {modalOrigin === 'history' && (
-                <>
-                  <button onClick={saveVotes} className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded-lg transition shadow-md">Aggiorna Voti</button>
-                  <button onClick={deleteMovie} className="bg-red-600/50 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg transition shadow-md text-sm">Rimuovi da Storico</button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODALE REGISTA */}
-      {selectedDirector && !selectedMovie && (
-        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-gray-800 w-full max-w-4xl rounded-xl shadow-2xl border border-gray-600 flex flex-col max-h-[90vh] animate-scale-up">
-            <div className="flex justify-between items-center p-4 border-b border-gray-700 bg-gray-900 shrink-0">
-              <h2 className="text-xl font-bold truncate pr-4 flex items-center gap-2">
-                <Video size={20} className="text-cyan-400"/> {selectedDirector.name}
-              </h2>
-              <button onClick={closeDirectorModal} className="text-gray-400 hover:text-white transition"><X size={24} /></button>
-            </div>
-            <div className="p-6 overflow-y-auto flex-1 flex flex-col lg:flex-row gap-6">
-              <div className="w-full lg:w-1/2 flex flex-col gap-4">
-                {selectedDirector.profile_path ? (
-                  <img src={`https://image.tmdb.org/t/p/w500${selectedDirector.profile_path}`} alt={selectedDirector.name} className="w-full h-72 object-cover rounded-lg shadow-lg" />
-                ) : (
-                  <div className="w-full h-72 bg-gray-700 rounded-lg flex items-center justify-center text-gray-500 shadow-lg"><User size={60} /></div>
-                )}
-                {selectedDirector.isFetching ? (
-                  <div className="text-center py-4 text-gray-400 animate-pulse text-sm">Cerco informazioni...</div>
-                ) : (
-                  <div className="space-y-2 text-gray-300 text-sm">
-                    <strong className="text-white block">Biografia:</strong>
-                    <p className="text-xs leading-relaxed max-h-48 overflow-y-auto pr-2">{selectedDirector.biography || "Nessuna biografia disponibile su TMDB per questo regista."}</p>
-                  </div>
-                )}
-              </div>
-              <div className="w-full lg:w-1/2 bg-gray-900/60 p-5 rounded-xl border border-gray-700 flex flex-col">
-                <h3 className="text-base font-bold text-cyan-400 mb-4 flex items-center gap-2"><Film size={18} /> Film Visti ({directorMovies.length})</h3>
-                {directorMovies.length > 0 ? (
-                  <div className="grid grid-cols-2 gap-4 overflow-y-auto pr-2 max-h-[400px]">
-                    {directorMovies.map(movie => (
-                      <div key={movie.id} className="bg-gray-800 rounded-lg overflow-hidden border border-gray-700 shadow-md flex flex-col">
-                        {movie.poster_url ? (
-                          <img src={movie.poster_url} className="w-full aspect-[2/3] object-cover" />
-                        ) : (
-                          <div className="w-full aspect-[2/3] bg-gray-700 flex items-center justify-center"><Film size={20} className="text-gray-500"/></div>
-                        )}
-                        <div className="p-2 bg-gray-900 text-center"><p className="text-xs font-bold text-gray-200 truncate">{movie.title}</p></div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-gray-400">Nessun film salvato per questo regista.</p>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
