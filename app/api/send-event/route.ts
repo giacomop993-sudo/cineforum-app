@@ -65,7 +65,7 @@ END:VCALENDAR`;
     `;
 
     const { data, error } = await resend.emails.send({
-      from: 'Cineforum <inviti@cineforum.tuodominio.it>', // <-- sostituisci con il tuo dominio verificato
+      from: 'Cineforum <inviti@cineforum.studioemc.it>', // <-- sostituisci con il tuo dominio verificato
       to: userEmails,
       subject: `🎬 Cineforum: ${movieTitle}`,
       html: emailHtml,
